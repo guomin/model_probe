@@ -6,7 +6,8 @@
 """
 
 import sys
-sys.path.insert(0, "/mnt/hdsd1/guomin/projects/model_probe")
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from model_probe.reporting import ReportGenerator
 import json

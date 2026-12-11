@@ -4,8 +4,9 @@ Model Probe Demo - 使用GPT-2展示框架功能
 """
 
 import sys
+from pathlib import Path
 
-sys.path.insert(0, "/mnt/hdsd1/guomin/projects/model_probe")
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import torch
 import numpy as np
@@ -15,13 +16,13 @@ from model_probe.analysis import ActivationAnalyzer, Attributor
 from model_probe.editor import KnowledgeEditor, Locator, EditConfig
 
 
-def demo_model_loading():
+def demo_model_loading(device='cpu'):
     """演示：加载模型"""
     print("\n" + "=" * 50)
     print("Demo 1: 加载GPT-2模型")
     print("=" * 50)
 
-    config = ModelConfig(name_or_path="gpt2", device="cpu", dtype=torch.float32)
+    config = ModelConfig(name_or_path="models/gpt2", device=device, dtype=torch.float32)
 
     wrapper = ModelWrapper(config)
     wrapper.load_model()
@@ -273,7 +274,7 @@ def demo_knowledge_edit(wrapper):
     print("=" * 50)
 
     edit_config = EditConfig(
-        method="lora", rank=4, alpha=8.0, learning_rate=1e-3, epochs=3
+        method="lora", rank=4, alpha=8.0, learning_rate=1e-3, epochs=10
     )
 
     editor = KnowledgeEditor(wrapper, edit_config)

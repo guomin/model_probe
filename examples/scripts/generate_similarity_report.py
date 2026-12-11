@@ -4,7 +4,8 @@
 """
 
 import sys
-sys.path.insert(0, "/mnt/hdsd1/guomin/projects/model_probe")
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import torch
 import numpy as np
@@ -24,7 +25,7 @@ print("=" * 80)
 print("\n【步骤1】加载模型并计算相似度...")
 print("-" * 80)
 
-config = ModelConfig(name_or_path="gpt2", device="cpu")
+config = ModelConfig(name_or_path="models/gpt2", device="cpu")
 wrapper = ModelWrapper(config)
 wrapper.load_model(for_generation=False)
 
@@ -156,7 +157,7 @@ print("-" * 80)
 
 from jinja2 import Environment, FileSystemLoader
 
-template_dir = "/mnt/hdsd1/guomin/projects/model_probe/model_probe/reporting/templates"
+template_dir = str(Path(__file__).resolve().parents[2] / "model_probe" / "reporting" / "templates")
 env = Environment(loader=FileSystemLoader(template_dir))
 env.filters['formatPercent'] = lambda x: f"{x * 100:.4f}%"
 

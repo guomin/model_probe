@@ -6,7 +6,8 @@ GPT-2 模型层相似度分析
 """
 
 import sys
-sys.path.insert(0, "/mnt/hdsd1/guomin/projects/model_probe")
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import torch
 import numpy as np
@@ -26,7 +27,7 @@ print("\n【步骤1】加载 GPT-2 模型")
 print("-" * 80)
 
 config = ModelConfig(
-    name_or_path="gpt2",
+    name_or_path="models/gpt2",
     device="cpu"
 )
 

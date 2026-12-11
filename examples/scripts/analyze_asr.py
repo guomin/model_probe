@@ -4,7 +4,8 @@ ASR模型内部表示分析 - 使用Whisper/Wav2Vec
 """
 
 import sys
-sys.path.insert(0, "/mnt/hdsd1/guomin/projects/model_probe")
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import torch
 import numpy as np

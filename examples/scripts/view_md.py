@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Markdown终端渲染器"""
 import sys
-sys.path.insert(0, "/mnt/hdsd1/guomin/projects/model_probe")
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from rich.console import Console
 from rich.markdown import Markdown

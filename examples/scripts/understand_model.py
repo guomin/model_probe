@@ -4,7 +4,8 @@
 """
 
 import sys
-sys.path.insert(0, "/mnt/hdsd1/guomin/projects/model_probe")
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import torch
 import numpy as np
@@ -268,7 +269,7 @@ def main():
     print("="*60)
     
     config = ModelConfig(
-        name_or_path="gpt2",
+        name_or_path="models/gpt2",
         device="cpu",
         dtype=torch.float32
     )

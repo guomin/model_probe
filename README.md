@@ -155,3 +155,8 @@ MemoryOptimizer.enable_cpu_offload(model)
 - [Wav2Vec 2.0](https://arxiv.org/abs/2006.11477)
 - [ROME](https://arxiv.org/abs/2202.05262)
 - [LoRA](https://arxiv.org/abs/2106.09685)
+
+
+## Todo
+[ ] 增加复原操作
+[ ] 模型如何小型化，以便于解剖

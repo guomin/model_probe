@@ -6,7 +6,8 @@
 """
 
 import sys
-sys.path.insert(0, "/mnt/hdsd1/guomin/projects/model_probe")
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import torch
 from model_probe import ModelWrapper, ModelConfig
@@ -24,7 +25,7 @@ print("\n【步骤1】加载 GPT-2 模型")
 print("-" * 80)
 
 config = ModelConfig(
-    name_or_path="gpt2",
+    name_or_path="models/gpt2",
     device="cpu"  # 静态分析不需要GPU
 )
 

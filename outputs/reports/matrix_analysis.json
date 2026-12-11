@@ -7,42 +7,42 @@
       "shape": "[50257, 768]",
       "eff_rank": 768,
       "full_rank": 768,
-      "cond": 3860.030517578125
+      "cond": 3860.047119140625
     },
     {
       "name": "h.0.attn.c_attn.weight",
       "shape": "[768, 2304]",
       "eff_rank": 768,
       "full_rank": 768,
-      "cond": 45.53374481201172
+      "cond": 45.53378677368164
     },
     {
       "name": "h.5.attn.c_attn.weight",
       "shape": "[768, 2304]",
       "eff_rank": 768,
       "full_rank": 768,
-      "cond": 32.67864990234375
+      "cond": 32.67864227294922
     },
     {
       "name": "h.11.attn.c_attn.weight",
       "shape": "[768, 2304]",
       "eff_rank": 768,
       "full_rank": 768,
-      "cond": 21.370542526245117
+      "cond": 21.370521545410156
     },
     {
       "name": "h.0.mlp.c_fc.weight",
       "shape": "[768, 3072]",
       "eff_rank": 768,
       "full_rank": 768,
-      "cond": 44.39105224609375
+      "cond": 44.39105987548828
     },
     {
       "name": "h.11.mlp.c_fc.weight",
       "shape": "[768, 3072]",
       "eff_rank": 768,
       "full_rank": 768,
-      "cond": 82.53752899169922
+      "cond": 82.5374984741211
     }
   ],
   "patterns": {

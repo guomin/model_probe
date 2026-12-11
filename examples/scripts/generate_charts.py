@@ -4,7 +4,8 @@
 """
 
 import sys
-sys.path.insert(0, "/mnt/hdsd1/guomin/projects/model_probe")
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import torch
 import numpy as np
@@ -141,7 +142,7 @@ print("Saved: layer_evolution.png")
 
 # ========== 图4: 注意力头模式 ==========
 
-config = ModelConfig(name_or_path="gpt2", device="cpu", dtype=torch.float32)
+config = ModelConfig(name_or_path="models/gpt2", device="cpu", dtype=torch.float32)
 wrapper = ModelWrapper(config)
 wrapper.load_model(for_generation=False)
 
