@@ -180,20 +180,30 @@ class Attributor:
         input_embedding = input_embed(input_ids)
         baseline_embedding = input_embed(baseline)
         
+        # 归因目标位置：默认最后一个 token；目标 token 取该位置对完整输入的预测，
+        # 全程固定（此前在循环内用 argmax 结果当行下标索引 logits，语义和力学双重错误）
+        pos = target_idx if target_idx is not None else -1
+        with torch.no_grad():
+            ref_logits = self.model_wrapper.model(
+                inputs_embeds=input_embedding.detach(), use_cache=False
+            ).logits[0]
+        target_token = int(ref_logits[pos].argmax().item())
+        
         gradients = []
+        logits = None
         
         for alpha in torch.linspace(0, 1, steps):
-            interpolated = baseline_embedding + alpha * (input_embedding - baseline_embedding)
-            interpolated = interpolated.requires_grad_(True)
+            # detach 成叶子节点：梯度只能累积在叶子张量上，
+            # 非叶子（挂在 embedding 权重计算图上的）张量 .grad 恒为 None
+            interpolated = (
+                baseline_embedding + alpha * (input_embedding - baseline_embedding)
+            ).detach().requires_grad_(True)
             
             outputs = self.model_wrapper.model(inputs_embeds=interpolated, use_cache=False)
             logits = outputs.logits[0]
             
-            if target_idx is None:
-                target_idx = logits.argmax(-1)
-                
             self.model_wrapper.model.zero_grad()
-            logits[target_idx].backward()
+            logits[pos, target_token].backward()  # 标量目标，backward 合法
             
             gradients.append(interpolated.grad.detach())
             
@@ -211,24 +221,29 @@ class Attributor:
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """
         Gradient × Input 归因
+
+        通过 inputs_embeds 让梯度流经 embedding（整数索引本身不可微，
+        不能直接对整型 input_ids 求梯度）。返回各位置的归因分数 (batch, seq)。
         """
         input_ids = input_ids.to(self.model_wrapper.config.device)
-        input_ids.requires_grad_(True)
-        
-        outputs = self.model_wrapper.model(input_ids, use_cache=False)
+
+        input_embed = self.model_wrapper.model.get_input_embeddings()
+        # detach 成叶子节点，梯度才能累积到 input_embedding.grad
+        input_embedding = input_embed(input_ids).detach().requires_grad_(True)
+
+        outputs = self.model_wrapper.model(inputs_embeds=input_embedding, use_cache=False)
         logits = outputs.logits[0]
-        
-        if target_idx is None:
-            target_idx = logits.argmax(-1)
-            
+
+        # 目标位置：默认最后一个 token；目标 token 取该位置的预测，固定后再反向
+        pos = target_idx if target_idx is not None else -1
+        target_token = int(logits[pos].detach().argmax().item())
+
         self.model_wrapper.model.zero_grad()
-        logits[target_idx].backward()
-        
-        input_grads = input_ids.grad
-        input_values = input_ids.float()
-        
-        attribution = input_grads * input_values
-        
+        logits[pos, target_token].backward()
+
+        input_grads = input_embedding.grad
+        attribution = (input_grads * input_embedding.detach()).sum(dim=-1)
+
         return attribution, logits
     
     def attention_rollout(
@@ -238,27 +253,31 @@ class Attributor:
     ) -> np.ndarray:
         """
         Attention Rollout：计算token之间的完整注意力连接
+
+        采用标准公式：逐层 (A + I)/2 后行归一化，再累乘。
         """
-        outputs = self.model_wrapper.model(
-            input_ids=input_ids.to(self.model_wrapper.config.device),
-            attention_mask=attention_mask.to(self.model_wrapper.config.device) if attention_mask else None,
-            output_attentions=True,
-            use_cache=False
-        )
-        
-        attentions = outputs.attentions
-        
-        num_layers = len(attentions)
-        num_heads = attentions[0].shape[1]
-        
-        rollout = attentions[0].mean(dim=1)
-        
-        for i in range(1, num_layers):
-            attn = attentions[i].mean(dim=1)
-            
-            rollout = rollout @ (attn + torch.eye(attn.shape[-1]).to(attn.device)) / (num_heads + 1)
-            
-        return rollout[0].cpu().numpy()
+        with torch.no_grad():
+            outputs = self.model_wrapper.model(
+                input_ids=input_ids.to(self.model_wrapper.config.device),
+                attention_mask=attention_mask.to(self.model_wrapper.config.device) if attention_mask is not None else None,
+                output_attentions=True,
+                use_cache=False
+            )
+
+            attentions = outputs.attentions
+
+            num_layers = len(attentions)
+
+            rollout = attentions[0].mean(dim=1)
+
+            for i in range(1, num_layers):
+                attn = attentions[i].mean(dim=1)
+                # 残差连接 + 行归一化，保持每行和为 1
+                attn = (attn + torch.eye(attn.shape[-1], device=attn.device)) / 2
+                attn = attn / attn.sum(dim=-1, keepdim=True).clamp_min(1e-12)
+                rollout = rollout @ attn
+
+        return rollout[0].detach().cpu().numpy()
     
     def compute_layerwise_importance(
         self,

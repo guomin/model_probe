@@ -127,7 +127,7 @@ class LinearProbe:
             with torch.no_grad():
                 for batch_x, batch_y in val_loader:
                     outputs = self.model(batch_x)
-                    _, predicted = torch.max(outputs, 1)
+                    predicted = self._predict_labels(outputs)
                     total += batch_y.size(0)
                     correct += (predicted == batch_y).sum().item()
                     
@@ -142,6 +142,18 @@ class LinearProbe:
         self.is_fitted = True
         return history
     
+    def _predict_labels(self, outputs: torch.Tensor) -> torch.Tensor:
+        """从模型输出得到类别标签。
+
+        二分类为单 logit 输出（配合 BCEWithLogitsLoss），必须用 sigmoid 阈值判定；
+        多分类（out_dim>=2）才能用 argmax。此前二分类也走 torch.max(dim=1)，
+        在单元素维度上取 argmax 恒返回 0。
+        """
+        if self.config.num_classes == 2:
+            return (torch.sigmoid(outputs.squeeze(-1)) > 0.5).long()
+        _, predicted = torch.max(outputs, 1)
+        return predicted
+
     def predict(self, X: np.ndarray) -> np.ndarray:
         """预测"""
         if not self.is_fitted:
@@ -153,7 +165,7 @@ class LinearProbe:
         self.model.eval()
         with torch.no_grad():
             outputs = self.model(X_tensor)
-            _, predicted = torch.max(outputs, 1)
+            predicted = self._predict_labels(outputs)
             
         return predicted.numpy()
     
@@ -167,7 +179,7 @@ class LinearProbe:
         X_scaled = self.scaler.fit_transform(X)
         
         if self.config.probe_type == "linear":
-            clf = LogisticRegression(C=self.config.reg_strength, max_iter=1000, solver='lbfgs', multi_class='multinomial')
+            clf = LogisticRegression(C=self.config.reg_strength, max_iter=1000, solver='lbfgs')  # sklearn>=1.5 移除 multi_class 参数，lbfgs 默认即 multinomial
         else:
             raise NotImplementedError("Cross-validation only supports linear probe")
             

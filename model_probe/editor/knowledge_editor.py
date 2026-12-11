@@ -8,7 +8,7 @@ import torch.nn.functional as F
 from typing import Dict, List, Optional, Tuple, Any, Callable
 import numpy as np
 from dataclasses import dataclass
-
+import math
 
 @dataclass
 class EditConfig:
@@ -75,12 +75,20 @@ class Locator:
                 modified_hidden = hidden.clone()
                 modified_hidden[:, 1:-1, :] = 0
 
+                # 用线性代理层对比原始/消融后的中间表示，
+                # 消融效果 = 相对能量误差（MSE / 原始均方能量）
                 temp_model = self._create_temp_model(hidden.shape[-1])
-                output = temp_model(inputs["input_ids"])
+                original_output = temp_model(hidden)
+                ablated_output = temp_model(modified_hidden)
+
+                ablation_effect = float(
+                    ((original_output - ablated_output) ** 2).mean()
+                    / (original_output ** 2).mean().clamp_min(1e-12)
+                )
 
             results[layer_name] = {
                 "hidden_dim": hidden.shape[-1],
-                "ablation_effect": "待计算",
+                "ablation_effect": ablation_effect,
             }
 
         return results
@@ -128,20 +136,21 @@ class Locator:
         """
         基于注意力定位关键token
         """
-        outputs = self.model_wrapper.model(
-            input_ids=input_ids.to(self.model_wrapper.config.device),
-            output_attentions=True,
-            use_cache=False,
-        )
+        with torch.no_grad():
+            outputs = self.model_wrapper.model(
+                input_ids=input_ids.to(self.model_wrapper.config.device),
+                output_attentions=True,
+                use_cache=False,
+            )
 
-        attentions = outputs.attentions
+            attentions = outputs.attentions
 
-        attention_weights = []
+            attention_weights = []
 
-        for layer_attn in attentions:
-            layer_attn = layer_attn[0]
-            attn_sum = layer_attn.sum(dim=0)
-            attention_weights.append(attn_sum[target_pos].cpu().numpy())
+            for layer_attn in attentions:
+                layer_attn = layer_attn[0]
+                attn_sum = layer_attn.sum(dim=0)
+                attention_weights.append(attn_sum[target_pos].detach().cpu().numpy())
 
         return {f"layer_{i}": attn for i, attn in enumerate(attention_weights)}
 
@@ -185,19 +194,22 @@ class KnowledgeEditor:
                     lora_a = nn.Linear(in_features, lora_rank, bias=False)
                     lora_b = nn.Linear(lora_rank, out_features, bias=False)
 
-                    nn.init.zeros_(lora_a.weight)
+                    nn.init.kaiming_uniform_(lora_a.weight, a=math.sqrt(5))
                     nn.init.zeros_(lora_b.weight)
 
                     original_forward = module.forward
                     scale_val = self.config.alpha
-                    lora_a_module = lora_a
-                    lora_b_module = lora_b
 
                     self.lora_modules.extend([lora_a, lora_b])
 
-                    def lora_forward(x):
-                        original_out = original_forward(x)
-                        lora_out = lora_b_module(lora_a_module(x)) * scale_val
+                    # 记录原始 forward，供 reset() 恢复（避免 LoRA 编辑不可逆）
+                    self._original_forwards[name] = original_forward
+
+                    # 通过默认参数在定义时绑定当前层的值，避免闭包晚绑定
+                    # （此前循环内所有 lora_forward 共享同一变量 cell，全部指向最后一层）
+                    def lora_forward(x, _original=original_forward, _a=lora_a, _b=lora_b, _scale=scale_val):
+                        original_out = _original(x)
+                        lora_out = _b(_a(x)) * _scale
                         return original_out + lora_out
 
                     module.forward = lora_forward
@@ -324,7 +336,7 @@ class KnowledgeEditor:
             )
 
             outputs = self.model_wrapper.generate(
-                inputs["input_ids"], max_new_tokens=20
+                inputs["input_ids"], max_new_tokens=20, do_sample=False
             )
 
             generated = self.model_wrapper.tokenizer.decode(
@@ -345,10 +357,14 @@ class KnowledgeEditor:
         return {"results": results, "accuracy": accuracy}
 
     def reset(self):
-        """重置编辑"""
-        for editor in self.editor_layers.values():
-            if "original" in editor:
-                editor["original"].forward = None
-
+        """重置编辑：恢复所有被 LoRA 补丁替换的原始 forward"""
+        if self._original_forwards:
+            modules_by_name = dict(self.model_wrapper.model.named_modules())
+            for name, original in self._original_forwards.items():
+                module = modules_by_name.get(name)
+                if module is not None:
+                    module.forward = original
+            self._original_forwards.clear()
+        self.lora_modules = nn.ModuleList()
         self.editor_layers.clear()
         print("Editor reset")
