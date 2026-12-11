@@ -6,7 +6,8 @@
 """
 
 import sys
-sys.path.insert(0, "/mnt/hdsd1/guomin/projects/model_probe")
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import torch
 import numpy as np
@@ -26,7 +27,7 @@ print("\n【步骤1】加载模型")
 print("-" * 80)
 
 config = ModelConfig(
-    name_or_path="gpt2",
+    name_or_path="models/gpt2",
     device="cpu"
 )
 
@@ -95,7 +96,7 @@ for name, module in wrapper.model.named_modules():
 
 print(f"注册了 {len(layer_names)} 个层的Hook")
 
-hook_manager.register_hooks(layer_names, hook_type="forward")
+hook_manager.register_hooks(layer_names)
 
 # 运行推理
 print("正在运行模型推理...")

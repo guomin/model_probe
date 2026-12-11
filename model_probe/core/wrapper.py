@@ -4,6 +4,7 @@
 
 import torch
 import torch.nn as nn
+from collections import deque
 from typing import Dict, List, Optional, Callable, Any, Union
 from transformers import AutoModel, AutoTokenizer, AutoModelForCausalLM
 import gc
@@ -20,8 +21,6 @@ class ModelWrapper:
         self.config = config or ModelConfig()
         self.model: Optional[nn.Module] = None
         self.tokenizer: Optional[Any] = None
-        self._hooks: List = []
-        self._activation_cache: Dict[str, torch.Tensor] = {}
         
     def load_model(self, for_generation: bool = True) -> "ModelWrapper":
         """加载模型
@@ -37,47 +36,24 @@ class ModelWrapper:
             "attn_implementation": "eager" if self.config.output_attentions else "sdpa"
         }
         
-        try:
-            if for_generation:
-                self.model = AutoModelForCausalLM.from_pretrained(
-                    self.config.name_or_path,
-                    **load_kwargs
-                )
-            else:
-                self.model = AutoModel.from_pretrained(
-                    self.config.name_or_path,
-                    **load_kwargs
-                )
-                
-            self.tokenizer = AutoTokenizer.from_pretrained(
+        if for_generation:
+            self.model = AutoModelForCausalLM.from_pretrained(
                 self.config.name_or_path,
-                trust_remote_code=True
+                **load_kwargs
             )
-            if self.tokenizer.pad_token is None:
-                self.tokenizer.pad_token = self.tokenizer.eos_token
-                
-        except Exception as e:
-            print(f"Failed to load from pretrained: {e}")
-            print("Trying to load base model...")
-            
-            load_kwargs["ignore_mismatched_sizes"] = True
-            
-            if for_generation:
-                self.model = AutoModelForCausalLM.from_pretrained(
-                    self.config.name_or_path,
-                    **load_kwargs
-                )
-            else:
-                self.model = AutoModel.from_pretrained(
-                    self.config.name_or_path,
-                    **load_kwargs
-                )
-                
-            self.tokenizer = AutoTokenizer.from_pretrained(
+        else:
+            self.model = AutoModel.from_pretrained(
                 self.config.name_or_path,
-                trust_remote_code=True
+                **load_kwargs
             )
-        
+
+        self.tokenizer = AutoTokenizer.from_pretrained(
+            self.config.name_or_path,
+            trust_remote_code=True
+        )
+        if self.tokenizer.pad_token is None:
+            self.tokenizer.pad_token = self.tokenizer.eos_token
+
         self.model.to(self.config.device)
         self.model.eval()
         
@@ -134,40 +110,51 @@ class ModelWrapper:
         **kwargs
     ) -> torch.Tensor:
         """文本生成"""
+        gen_kwargs: Dict[str, Any] = {
+            "input_ids": input_ids.to(self.config.device),
+            "max_new_tokens": max_new_tokens,
+            "do_sample": do_sample,
+            "pad_token_id": self.tokenizer.pad_token_id,
+        }
+        # 采样参数仅在采样模式下传递，贪婪解码时传入会触发 transformers 警告
+        if do_sample:
+            gen_kwargs["temperature"] = temperature
+            gen_kwargs["top_p"] = top_p
+        gen_kwargs.update(kwargs)
+
         self.model.eval()
-        
+
         with torch.no_grad():
-            outputs = self.model.generate(
-                input_ids=input_ids.to(self.config.device),
-                max_new_tokens=max_new_tokens,
-                temperature=temperature,
-                top_p=top_p,
-                do_sample=do_sample,
-                pad_token_id=self.tokenizer.pad_token_id,
-                **kwargs
-            )
-        
+            outputs = self.model.generate(**gen_kwargs)
+
         return outputs
     
-    def register_hook(self, module: nn.Module, hook_fn: Callable) -> torch.utils.hooks.RemovableHandle:
-        """注册前向Hook"""
-        handle = module.register_forward_hook(hook_fn)
-        self._hooks.append(handle)
-        return handle
-    
-    def remove_hooks(self):
-        """移除所有Hook"""
-        for handle in self._hooks:
-            handle.remove()
-        self._hooks.clear()
-        
-    def get_layer_names(self) -> List[str]:
-        """获取所有层名称"""
-        layers = []
-        for name, _ in self.model.named_modules():
-            if len(name.split(".")) > 1:
-                layers.append(name)
-        return layers
+    def get_module_names(self) -> List[str]:
+        """获取所有子模块名称（含注意力/MLP/LayerNorm 等子结构）"""
+        return [name for name, _ in self.model.named_modules() if len(name.split(".")) > 1]
+
+    def get_decoder_layers(self) -> List[str]:
+        """获取顶层 Transformer 块名称（如 gpt2 的 transformer.h.0~11）
+
+        按常见命名模式探测，返回按层序号排序的结果；未匹配到则返回空列表。
+        """
+        common_prefixes = (
+            "transformer.h",
+            "model.layers",
+            "encoder.layer",
+            "transformer.encoder.layers",
+            "layers",
+        )
+        all_names = [name for name, _ in self.model.named_modules()]
+        for prefix in common_prefixes:
+            suffix_start = len(prefix) + 1  # 跳过分隔点
+            layers = [
+                n for n in all_names
+                if n.startswith(prefix + ".") and n[suffix_start:].isdigit()
+            ]
+            if layers:
+                return sorted(layers, key=lambda n: int(n[suffix_start:]))
+        return []
     
     def get_parameter_count(self) -> int:
         """获取参数数量"""
@@ -178,8 +165,7 @@ class ModelWrapper:
         return next(self.model.parameters()).device.type
     
     def clear_cache(self):
-        """清理缓存"""
-        self._activation_cache.clear()
+        """清理内存缓存（gc + CUDA 显存）"""
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
@@ -196,40 +182,60 @@ class HookManager:
     def __init__(self, model: nn.Module):
         self.model = model
         self.hooks: Dict[str, torch.utils.hooks.RemovableHandle] = {}
-        self.activations: Dict[str, List[torch.Tensor]] = {}
+        self.activations: Dict[str, deque] = {}
         
     def register_hooks(
-        self, 
+        self,
         layer_names: List[str],
-        hook_type: str = "forward"
+        max_samples: Optional[int] = None,
     ) -> "HookManager":
-        """注册多个层的Hook"""
+        """注册多个层的Hook（前向激活捕获）
+
+        Args:
+            layer_names: 层名称列表（如 "transformer.h.0"）
+            max_samples: 每层最多保留的捕获条数（None=不限）。
+                批量实验建议设置，防止 CPU 内存随捕获次数线性堆积。
+
+        Returns:
+            self（支持链式调用）
+
+        Raises:
+            ValueError: 层名无法解析；或与已注册层重名——重复注册会导致
+                旧 handle 泄漏且同一前向被捕获两次，显式报错优于静默污染数据。
+        """
         for name in layer_names:
+            if name in self.hooks:
+                raise ValueError(
+                    f"层 '{name}' 已注册 hook；请先 remove_hooks() 或换用其他层名"
+                )
             module = self._get_module_by_name(name)
-            if module is not None:
-                self.activations[name] = []
-                if hook_type == "forward":
-                    self.hooks[name] = module.register_forward_hook(
-                        self._make_hook_fn(name)
-                    )
+            if module is None:
+                raise ValueError(f"无法解析层名: '{name}'（可用 get_module_names() 查看合法名称）")
+            self.activations[name] = deque(maxlen=max_samples)
+            self.hooks[name] = module.register_forward_hook(
+                self._make_hook_fn(name)
+            )
         return self
-    
+
     def _make_hook_fn(self, name: str) -> Callable:
-        """创建hook函数"""
+        """创建hook函数（None 输出直接跳过，不产生占位元素）"""
         def hook_fn(module, input, output):
             if isinstance(output, torch.Tensor):
                 self.activations[name].append(output.detach().cpu())
-            elif isinstance(output, tuple):
-                self.activations[name].append(output[0].detach().cpu() if output[0] is not None else None)
+            elif isinstance(output, tuple) and len(output) > 0 and output[0] is not None:
+                self.activations[name].append(output[0].detach().cpu())
         return hook_fn
     
     def _get_module_by_name(self, name: str) -> Optional[nn.Module]:
-        """通过名称获取模块"""
+        """通过名称获取模块（解析失败返回 None，由调用方决定报错策略）"""
         parts = name.split(".")
         module = self.model
         for part in parts:
             if part.isdigit():
-                module = module[int(part)]
+                try:
+                    module = module[int(part)]
+                except (IndexError, KeyError, TypeError):
+                    return None
             else:
                 module = getattr(module, part, None)
             if module is None:
@@ -240,9 +246,8 @@ class HookManager:
         """获取激活值（合并batch维度）"""
         result = {}
         for name, acts in self.activations.items():
-            if acts:
-                stacked = torch.cat([a for a in acts if a is not None], dim=0)
-                result[name] = stacked
+            if len(acts) > 0:
+                result[name] = torch.cat(list(acts), dim=0)
         if clear:
             self.clear()
         return result
@@ -281,7 +286,7 @@ class MemoryOptimizer:
             
     @staticmethod
     def get_memory_usage() -> Dict[str, float]:
-        """获取显存使用情况（MB）"""
+        """获取显存使用情况（MB；仅 CUDA 设备有意义，CPU 分支返回全 0 占位）"""
         if torch.cuda.is_available():
             return {
                 "allocated": torch.cuda.memory_allocated() / 1024**2,

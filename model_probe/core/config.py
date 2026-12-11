@@ -17,7 +17,6 @@ class ModelConfig:
         dtype: 数据类型
         use_cache: 是否使用缓存
         add_special_tokens: 是否添加特殊token
-        max_length: 最大长度
         output_attentions: 是否输出注意力权重
     """
     name_or_path: str = "gpt2"
@@ -25,7 +24,6 @@ class ModelConfig:
     dtype: torch.dtype = torch.float32
     use_cache: bool = False
     add_special_tokens: bool = True
-    max_length: int = 512
     output_attentions: bool = True
 
 
