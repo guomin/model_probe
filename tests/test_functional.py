@@ -1,10 +1,12 @@
 """
-测试驱动开发 (TDD) 示例
+功能测试：探针与干预场景（合成数据，不依赖真实模型权重）
 
-遵循 TDD 原则：
-1. 先写测试（红色）
-2. 实现功能使其通过（绿色）
-3. 重构优化（黄色）
+覆盖三类场景：
+1. MLP 探针训练
+2. 逐层探针选层
+3. 权重分析与合成数据端到端流水线
+
+注：需要真实模型权重的端到端验证见 tests/integration/（-m integration 运行）。
 """
 
 import pytest
@@ -12,22 +14,13 @@ import torch
 import numpy as np
 
 
-class TestTDDWorkflow:
+class TestMLPProbe:
     """
-    TDD 示例：实现一个新的探针类型
-    
-    工作流程：
-    1. 编写一个会失败的测试
-    2. 运行测试确认失败
-    3. 实现最小代码使其通过
-    4. 重构优化
+    MLP 探针：非线性探针类型的训练与预测
     """
     
     def test_mlp_probe_basic(self):
-        """
-        TDD Step 1: 假设我们要添加 MLPProbe
-        这是一个会失败的测试，定义我们想要的行为
-        """
+        """MLP 探针（probe_type="mlp"）在合成数据上训练收敛"""
         from model_probe.probes import LinearProbe, ProbeConfig
         
         config = ProbeConfig(hidden_dim=128, num_classes=3, probe_type="mlp")
@@ -104,9 +97,9 @@ class TestIntervention:
         assert stats["0.weight"]["mean"] is not None
 
 
-class TestIntegrationScenarios:
+class TestSyntheticPipelineScenarios:
     """
-    集成测试场景
+    合成数据端到端流水线（mock 权重分析 + PCA + 探针训练串联）
     """
     
     def test_full_analysis_pipeline(self):

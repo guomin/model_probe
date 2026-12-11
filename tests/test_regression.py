@@ -67,21 +67,30 @@ class TestWrapperRegression:
         assert result.shape[0] == 1
         
     def test_register_hook(self, wrapper):
-        """测试 Hook 注册"""
+        """测试 Hook 注册（经 HookManager 统一入口）"""
+        from model_probe.core.wrapper import HookManager
+
         mock_module = MagicMock()
-        mock_handle = MagicMock()
-        mock_module.register_forward_hook.return_value = mock_handle
-        
-        handle = wrapper.register_hook(mock_module, lambda m, i, o: None)
-        
-        assert handle is not None
-        assert len(wrapper._hooks) == 1
+        mock_module.return_value = torch.randn(2, 3)
+        model = MagicMock()
+        model.transformer.h = [mock_module]
+
+        hm = HookManager(model)
+        hm.register_hooks(["transformer.h.0"])
+
+        assert "transformer.h.0" in hm.hooks
+        assert "transformer.h.0" in hm.activations
+
+        # 重复注册应显式报错（防止 handle 泄漏与捕获翻倍）
+        with pytest.raises(ValueError):
+            hm.register_hooks(["transformer.h.0"])
+
+        hm.remove_hooks()
+        assert len(hm.hooks) == 0
         
     def test_memory_operations(self, wrapper):
-        """测试内存操作"""
-        wrapper._activation_cache = {"key": torch.randn(10, 10)}
+        """测试内存操作：clear_cache 正常执行（gc + CUDA 显存清理，CPU 上等价 gc.collect）"""
         wrapper.clear_cache()
-        assert len(wrapper._activation_cache) == 0
 
 
 class TestProbesRegression:

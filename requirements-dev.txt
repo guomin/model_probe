@@ -1,0 +1,4 @@
+# 开发/测试依赖（运行时依赖见 requirements.txt）
+# 安装：uv pip install -r requirements.txt -r requirements-dev.txt
+pytest>=8
+pytest-cov>=7
