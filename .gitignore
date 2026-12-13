@@ -9,13 +9,15 @@ htmlcov/
 dist/
 build/
 *.log
-!understand_model.log
-!asr_simulation.log
 .DS_Store
 .venv
-models/gpt2
+# 下载的模型权重一律不入库
+models/
 # 脚本在仓库根目录产生的临时图
 /*.png
+
+# 运行产物(图表/报告/日志均可再生)
+outputs/
 
 # pi harness 锁文件
 .pi-loop.json.lock
