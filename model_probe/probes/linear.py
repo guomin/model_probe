@@ -179,7 +179,9 @@ class LinearProbe:
         X_scaled = self.scaler.fit_transform(X)
         
         if self.config.probe_type == "linear":
-            clf = LogisticRegression(C=self.config.reg_strength, max_iter=1000, solver='lbfgs')  # sklearn>=1.5 移除 multi_class 参数，lbfgs 默认即 multinomial
+            # sklearn>=1.5 移除 multi_class 参数，lbfgs 默认即 multinomial；
+            # sklearn>=1.10 弃用 C，改用 alpha=1/C
+            clf = LogisticRegression(alpha=1.0 / self.config.reg_strength, max_iter=1000, solver='lbfgs')
         else:
             raise NotImplementedError("Cross-validation only supports linear probe")
             

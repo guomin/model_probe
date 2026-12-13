@@ -16,3 +16,6 @@ build/
 models/gpt2
 # 脚本在仓库根目录产生的临时图
 /*.png
+
+# pi harness 锁文件
+.pi-loop.json.lock

@@ -31,7 +31,7 @@ class ModelWrapper:
         print(f"Loading model: {self.config.name_or_path}")
         
         load_kwargs = {
-            "torch_dtype": self.config.dtype,
+            "dtype": self.config.dtype,
             "trust_remote_code": True,
             "attn_implementation": "eager" if self.config.output_attentions else "sdpa"
         }
